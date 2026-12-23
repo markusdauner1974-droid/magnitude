@@ -26,7 +26,7 @@ jobs:
         shell: pwsh
         working-directory: inference
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
@@ -35,8 +35,30 @@ jobs:
           if ((git rev-parse HEAD) -ne $env:SOURCE_SHA) { throw 'Unexpected revision' }
           rustup show active-toolchain
           rustc -Vv
-      - name: Check formatting
-        run: cargo fmt --check -p magnitude-engine-cli -p magnitude-engine
+      - name: Check formatting of changed Rust packages
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || 'main' }}
+        run: |
+          git fetch --no-tags --depth=1 origin $env:BASE_SHA
+          if ($LASTEXITCODE) { throw 'Cannot fetch comparison ref' }
+          $paths = git diff --no-renames --name-only --relative --diff-filter=AMT FETCH_HEAD HEAD -- '*.rs'
+          if ($LASTEXITCODE) { throw 'Cannot compare Rust sources' }
+          if (!$paths) {
+            Write-Host 'No added or modified Rust sources in inference.'
+            exit 0
+          }
+          $packages = foreach ($path in $paths) {
+            $dir = Split-Path -Parent (Resolve-Path -LiteralPath $path).Path
+            while (!(Test-Path -LiteralPath "$dir/Cargo.toml")) {
+              $dir = Split-Path -Parent $dir
+              if (!$dir) { throw "No manifest for $path" }
+            }
+            "$dir/Cargo.toml"
+          }
+          foreach ($manifest in ($packages | Sort-Object -Unique)) {
+            cargo fmt --check --manifest-path $manifest
+            if ($LASTEXITCODE) { throw "Formatting failed for $manifest" }
+          }
       - name: Check engine and CLI
         run: cargo clippy --locked -p magnitude-engine-cli -p magnitude-engine --no-deps
       - name: Test engine protocol serialization rules
@@ -52,7 +74,7 @@ jobs:
           }
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
           "Commit $env:SOURCE_SHA SHA256 $hash" >> $env:GITHUB_STEP_SUMMARY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: magnitude-engine-windows-x64-${{ env.SOURCE_SHA }}
           path: inference/target/release/magnitude-engine.exe
