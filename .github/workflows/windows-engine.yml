@@ -1,0 +1,60 @@
+name: Windows engine
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'inference/**'
+      - '.github/workflows/windows-engine.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    if: >-
+      github.repository == 'markusdauner1974-droid/magnitude' &&
+      (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: windows-2025
+    timeout-minutes: 120
+    env:
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      CARGO_INCREMENTAL: '0'
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: inference
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - name: Verify source and pinned toolchain
+        run: |
+          if ((git rev-parse HEAD) -ne $env:SOURCE_SHA) { throw 'Unexpected revision' }
+          rustup show active-toolchain
+          rustc -Vv
+      - name: Check formatting
+        run: cargo fmt --check -p magnitude-engine-cli -p magnitude-engine
+      - name: Check engine and CLI
+        run: cargo clippy --locked -p magnitude-engine-cli -p magnitude-engine --no-deps
+      - name: Test engine protocol serialization rules
+        run: cargo test --locked -p magnitude-engine --test postcard_wires
+      - name: Build standalone engine
+        run: cargo build --locked --release -p magnitude-engine-cli --bin magnitude-engine
+      - name: Check help and record binary identity
+        run: |
+          $exe = 'target/release/magnitude-engine.exe'
+          $helpText = & $exe --help
+          if ($LASTEXITCODE -ne 0 -or ($helpText -join ' ') -notmatch 'magnitude-engine --model TARGET\.gguf') {
+            throw 'Unexpected engine help'
+          }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          "Commit $env:SOURCE_SHA SHA256 $hash" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: magnitude-engine-windows-x64-${{ env.SOURCE_SHA }}
+          path: inference/target/release/magnitude-engine.exe
+          if-no-files-found: error
+          retention-days: 7
