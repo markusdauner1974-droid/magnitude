@@ -11,16 +11,26 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: windows-engine-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   engine:
     if: >-
       github.repository == 'markusdauner1974-droid/magnitude' &&
       (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: windows-2025
-    timeout-minutes: 120
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [checks, release]
     env:
       SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       CARGO_INCREMENTAL: '0'
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_IDLE_TIMEOUT: '0'
     defaults:
       run:
         shell: pwsh
@@ -36,6 +46,7 @@ jobs:
           rustup show active-toolchain
           rustc -Vv
       - name: Check formatting of changed Rust packages
+        if: matrix.task == 'checks'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || 'main' }}
         run: |
@@ -59,13 +70,42 @@ jobs:
             cargo fmt --check --manifest-path $manifest
             if ($LASTEXITCODE) { throw "Formatting failed for $manifest" }
           }
+      - name: Restore compiler results and crate downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ${{ runner.temp }}/sccache
+          key: m2-win-x64-${{ matrix.task }}-${{ hashFiles('inference/rust-toolchain.toml', 'inference/Cargo.lock') }}-${{ env.SOURCE_SHA }}
+          restore-keys: |
+            m2-win-x64-${{ matrix.task }}-${{ hashFiles('inference/rust-toolchain.toml', 'inference/Cargo.lock') }}-
+      - name: Set compiler cache directory
+        run: '"SCCACHE_DIR=$env:RUNNER_TEMP/sccache" >> $env:GITHUB_ENV'
+      # Same pinned compiler cache as .github/actions/build-cache.
+      - uses: Mozilla-Actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
+        with:
+          version: v0.16.0
+      - name: Enable compiler cache
+        run: |
+          "RUSTC_WRAPPER=sccache" >> $env:GITHUB_ENV
+          "CMAKE_C_COMPILER_LAUNCHER=sccache" >> $env:GITHUB_ENV
+          "CMAKE_CXX_COMPILER_LAUNCHER=sccache" >> $env:GITHUB_ENV
       - name: Check engine and CLI
+        if: matrix.task == 'checks'
         run: cargo clippy --locked -p magnitude-engine-cli -p magnitude-engine --no-deps
       - name: Test engine protocol serialization rules
-        run: cargo test --locked -p magnitude-engine --test postcard_wires
+        if: matrix.task == 'checks'
+        # This source inspection test never runs numerical kernels.
+        run: |
+          cargo test --locked -p magnitude-engine --test postcard_wires `
+            --config 'profile.test.package.seismic-native-cpu.opt-level=0' `
+            --config 'profile.test.package.magnitude-kernels-cpu.opt-level=0' `
+            --config 'profile.test.package.magnitude-line-kernels.opt-level=0'
       - name: Build standalone engine
+        if: matrix.task == 'release'
         run: cargo build --locked --release -p magnitude-engine-cli --bin magnitude-engine
       - name: Check help and record binary identity
+        if: matrix.task == 'release'
         run: |
           $exe = 'target/release/magnitude-engine.exe'
           $helpText = & $exe --help
@@ -75,6 +115,7 @@ jobs:
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
           "Commit $env:SOURCE_SHA SHA256 $hash" >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v6
+        if: matrix.task == 'release'
         with:
           name: magnitude-engine-windows-x64-${{ env.SOURCE_SHA }}
           path: inference/target/release/magnitude-engine.exe
