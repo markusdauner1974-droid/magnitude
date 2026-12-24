@@ -1,7 +1,7 @@
 import { Effect, Stream } from "effect"
 import { resolve } from "node:path"
 import { describe, expect, test } from "vitest"
-import { cargoExecutables, InferenceBuildFailed, linuxReleaseRustflags, readCargoMessages } from "./compile"
+import { cargoExecutables, InferenceBuildFailed, linuxReleaseRustflags, readCargoMessages, windowsCrtDirectory } from "./compile"
 import { installationEnvironment } from "./smoke"
 
 const lines = (...values: readonly string[]) => Stream.fromIterable(values)
@@ -36,6 +36,13 @@ describe("inference compilation", () => {
     expect(linuxReleaseRustflags("linux-arm64-gnu", true)).toEqual(["-C", "strip=debuginfo"])
     expect(linuxReleaseRustflags("darwin-arm64", true)).toEqual([])
     expect(linuxReleaseRustflags("windows-x64-msvc", true)).toEqual([])
+  })
+  test("selects the MSVC C runtime folder that the installed toolset ships", () => {
+    expect(windowsCrtDirectory(["Microsoft.VC143.CRT"])).toBe("Microsoft.VC143.CRT")
+    expect(windowsCrtDirectory(["Microsoft.VC145.CRT"])).toBe("Microsoft.VC145.CRT")
+    expect(windowsCrtDirectory(["Microsoft.VC145.CRT", "Microsoft.VC143.CRT"])).toBe("Microsoft.VC145.CRT")
+    expect(windowsCrtDirectory(["Microsoft.VC143.CXX", "readme.txt"])).toBeUndefined()
+    expect(windowsCrtDirectory([])).toBeUndefined()
   })
 })
 
