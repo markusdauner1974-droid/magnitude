@@ -137,7 +137,9 @@ jobs:
             throw 'Unexpected engine help'
           }
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
-          "Commit $env:SOURCE_SHA SHA256 $hash" >> $env:GITHUB_STEP_SUMMARY
+          $identity = "Commit $env:SOURCE_SHA SHA256 $hash"
+          Write-Host $identity
+          $identity >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v6
         if: matrix.task == 'release'
         with:
