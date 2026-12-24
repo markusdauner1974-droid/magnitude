@@ -18,7 +18,7 @@ describe("release targets", () => {
     const host = hostById("windows-arm64-msvc")
     expect(host).toMatchObject({
       id: "windows-arm64-msvc",
-      runner: "blacksmith-16vcpu-windows-2025",
+      runner: "windows-2025",
       consumerRunner: "windows-11-arm",
       bunTarget: "bun-windows-arm64",
       rustTarget: "aarch64-pc-windows-msvc",
