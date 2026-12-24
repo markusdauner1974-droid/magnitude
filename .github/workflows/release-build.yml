@@ -34,7 +34,7 @@ env:
 
 jobs:
   matrix:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     outputs:
       hosts: ${{ steps.matrix.outputs.hosts }}
       linuxBuildHosts: ${{ steps.matrix.outputs.linuxBuildHosts }}
@@ -59,7 +59,7 @@ jobs:
         run: echo "version=$(jq -r '.version' packages/launcher/package.json)" >> "$GITHUB_OUTPUT"
 
   catalog:
-    runs-on: blacksmith-16vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -129,9 +129,9 @@ jobs:
       matrix:
         include:
           - backend: vulkan
-            runner: blacksmith-16vcpu-ubuntu-2404
+            runner: ubuntu-24.04
           - backend: cuda
-            runner: blacksmith-16vcpu-ubuntu-2404
+            runner: ubuntu-24.04
           - backend: metal
             runner: blacksmith-12vcpu-macos-26
     runs-on: ${{ matrix.runner }}
@@ -178,7 +178,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.matrix.outputs.linuxBuildHosts) }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.id == 'linux-arm64-gnu' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -435,7 +435,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.matrix.outputs.linuxHosts) }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.id == 'linux-arm64-gnu' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -634,7 +634,7 @@ jobs:
   candidate:
     needs: [matrix, host-linux, host-apple, host-windows, linux-consumer, apple-consumer, windows-consumer]
     if: inputs.validate_candidate
-    runs-on: blacksmith-4vcpu-ubuntu-2204
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
         with:
