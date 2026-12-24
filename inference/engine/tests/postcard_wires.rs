@@ -174,6 +174,31 @@ struct Index {
     invocations: Vec<(Rc<Scope>, String, TokenStream)>,
 }
 
+/// A serde `with` path may name an inline module instead of a remote derive.
+/// Require both functions in that module and check their bodies like impls.
+fn module_codec(items: &[syn::Item]) -> Option<[&syn::ItemFn; 2]> {
+    let find = |name: &str| {
+        items.iter().find_map(|item| match item {
+            syn::Item::Fn(f) if f.sig.ident == name && !tested(&f.attrs) => Some(f),
+            _ => None,
+        })
+    };
+    Some([find("serialize")?, find("deserialize")?])
+}
+
+#[test]
+fn module_codec_requires_both_directions() {
+    let file = syn::parse_file(
+        "fn serialize() { is_human_readable(); } fn deserialize() { deserialize_any(); }",
+    )
+    .unwrap();
+    assert!(module_codec(&file.items[..1]).is_none());
+    assert!(module_codec(&file.items[1..]).is_none());
+    let [write, read] = module_codec(&file.items).unwrap();
+    assert_eq!(write.sig.ident, "serialize");
+    assert_eq!(read.sig.ident, "deserialize");
+}
+
 impl Index {
     fn read(&mut self, krate: &str, known: &Rc<BTreeSet<String>>, path: &Path) {
         let file = syn::parse_file(&std::fs::read_to_string(path).unwrap())
@@ -225,6 +250,13 @@ impl Index {
                 }
                 syn::Item::Mod(module) if !tested(&module.attrs) => {
                     if let Some((_, items)) = &module.content {
+                        if let Some(pair) = module_codec(items) {
+                            let name = module.ident.to_string();
+                            let entries = self.impls.entry(name).or_default();
+                            for function in pair {
+                                entries.push((scope.clone(), tokens(function)));
+                            }
+                        }
                         self.items(scope, items);
                     }
                 }
@@ -801,7 +833,7 @@ fn fields(file: &Path, name: &str, derive: Derived, fields: &syn::Fields, types:
 enum Form {
     /// `skip`: neither written nor read.
     Skipped,
-    /// `with`: the path's form (a remote derive) on both sides.
+    /// `with`: a remote derive or a module providing both functions.
     With(syn::Path),
     /// Each side by the function its `serialize_with`/`deserialize_with`
     /// names, or by the derive where none does (a one-sided pair is refused).
