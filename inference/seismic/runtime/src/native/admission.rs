@@ -49,7 +49,8 @@ pub enum NumericalRequirement {
     FidelityMargin {
         margin_bits: f64,
         activation: Option<DType>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        // Postcard needs the None tag. Older JSON records may omit this field.
+        #[serde(default)]
         weight_noise: Option<f64>,
     },
 }

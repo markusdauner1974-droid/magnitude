@@ -204,6 +204,20 @@ fn fidelity_margin_round_trip() {
 }
 
 #[test]
+fn legacy_fidelity_margin_without_weight_noise() {
+    use seismic::NumericalRequirement;
+
+    let json = r#"{"FidelityMargin":{"margin_bits":2.0,"activation":null}}"#;
+    let value: NumericalRequirement = serde_json::from_str(json).unwrap();
+    let expected = NumericalRequirement::FidelityMargin {
+        margin_bits: 2.0,
+        activation: None,
+        weight_noise: None,
+    };
+    assert_eq!(value, expected);
+}
+
+#[test]
 fn default_preserves_the_field_but_conditional_skip_is_rejected() {
     #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
     struct Payload {

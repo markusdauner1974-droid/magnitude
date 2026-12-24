@@ -57,20 +57,22 @@ jobs:
             Write-Host 'No added or modified Rust sources in inference.'
             exit 0
           }
-          # Only this existing test has a formatting baseline. Use the same
+          # Compare the two baseline files with the same
           # rustfmt for both revisions and compare edits, ignoring line numbers.
           function Get-FormatEdits([string]$file) {
             $lines = rustfmt --edition 2021 --color never --check $file
             $status = $LASTEXITCODE
-            $edits = @($lines | Where-Object { $_ -match '^[+-]' })
+            $edits = @(foreach ($line in $lines) {
+              if ($line -match '^(?:\s*\d+\s*\|\s*)?([+-].*)$') { $Matches[1] }
+            })
             if ($status -ne 0 -and ($status -ne 1 -or !$edits.Count)) {
               throw "rustfmt failed for $file"
             }
             $edits
           }
           $packages = foreach ($path in $paths) {
-            if ($path -ceq 'engine/tests/postcard_wires.rs') {
-              $base = Join-Path $env:RUNNER_TEMP 'postcard_base.rs'
+            if ($path -cin @('engine/tests/postcard_wires.rs', 'seismic/runtime/src/native/admission.rs')) {
+              $base = Join-Path $env:RUNNER_TEMP (Split-Path -Leaf $path)
               git show "${env:BASE_SHA}:inference/$path" | Set-Content -Encoding utf8NoBOM $base
               if ($LASTEXITCODE) { throw 'Cannot read test baseline' }
               $before = @(Get-FormatEdits $base)
@@ -122,7 +124,7 @@ jobs:
         run: cargo clippy --locked -p magnitude-engine-cli -p magnitude-engine --no-deps
       - name: Test engine protocol serialization rules
         if: matrix.task == 'checks'
-        # This source inspection test never runs numerical kernels.
+        # The protocol tests do not execute numerical kernels.
         run: |
           cargo test --locked -p magnitude-engine --test postcard_wires `
             --config 'profile.test.package.seismic-native-cpu.opt-level=0' `
