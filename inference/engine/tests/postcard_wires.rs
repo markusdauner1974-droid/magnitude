@@ -2,9 +2,8 @@
 //! checked bundle's checked section (`seismic_lang::bundle`). Postcard writes
 //! no field names, so a decoder reads exactly the fields a type declares, in
 //! order. A serde attribute that lets the written fields differ from the
-//! declared ones (`skip_serializing_if`, a one-sided skip, `default` standing
-//! in for a field never written, a `serialize_with` or `deserialize_with`
-//! that names one side's function and leaves the other to the derive), or
+//! declared ones (`skip_serializing_if`, a one-sided skip, a `serialize_with`
+//! or `deserialize_with` naming only one side of the conversion), or
 //! that needs a self-describing format
 //! (`flatten`, `untagged`, adjacent or internal tags, a hand-written impl or
 //! `serialize_with`/`deserialize_with` function that asks
@@ -32,11 +31,12 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use syn::visit::Visit;
 
-const REFUSED: [&str; 8] = [
+// A deserialization default alone never changes what gets written. A skip
+// on either side is still rejected even if the field also has a default.
+const REFUSED: [&str; 7] = [
     "skip_serializing",
     "skip_serializing_if",
     "skip_deserializing",
-    "default",
     "flatten",
     "untagged",
     "tag",
@@ -174,6 +174,94 @@ struct Index {
     invocations: Vec<(Rc<Scope>, String, TokenStream)>,
 }
 
+/// A serde `with` path may name an inline module instead of a remote derive.
+/// Require both functions in that module and check their bodies like impls.
+fn module_codec(items: &[syn::Item]) -> Option<[&syn::ItemFn; 2]> {
+    let find = |name: &str| {
+        items.iter().find_map(|item| match item {
+            syn::Item::Fn(f) if f.sig.ident == name && !tested(&f.attrs) => Some(f),
+            _ => None,
+        })
+    };
+    Some([find("serialize")?, find("deserialize")?])
+}
+
+#[test]
+fn fidelity_margin_round_trip() {
+    use seismic::NumericalRequirement;
+
+    for weight_noise in [Some(0.125), None] {
+        let value = NumericalRequirement::FidelityMargin {
+            margin_bits: 2.0,
+            activation: None,
+            weight_noise,
+        };
+        let bytes = postcard::to_allocvec(&value).unwrap();
+        let decoded = postcard::from_bytes::<NumericalRequirement>(&bytes);
+        let actual = decoded.unwrap_or_else(|e| panic!("{weight_noise:?}: {e:?}"));
+        assert_eq!(actual, value);
+    }
+}
+
+#[test]
+fn legacy_fidelity_margin_without_weight_noise() {
+    use seismic::NumericalRequirement;
+
+    let json = r#"{"FidelityMargin":{"margin_bits":2.0,"activation":null}}"#;
+    let value: NumericalRequirement = serde_json::from_str(json).unwrap();
+    let expected = NumericalRequirement::FidelityMargin {
+        margin_bits: 2.0,
+        activation: None,
+        weight_noise: None,
+    };
+    assert_eq!(value, expected);
+}
+
+#[test]
+fn default_preserves_the_field_but_conditional_skip_is_rejected() {
+    #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+    struct Payload {
+        #[serde(default)]
+        optional: Option<u8>,
+        marker: u8,
+    }
+
+    let payload = Payload {
+        optional: None,
+        marker: 42,
+    };
+    let bytes = postcard::to_allocvec(&payload).unwrap();
+    assert_eq!(postcard::from_bytes::<Payload>(&bytes).unwrap(), payload);
+
+    let item: syn::ItemStruct = syn::parse_quote! {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        struct Example;
+    };
+    let mut offenders = Vec::new();
+    serde(
+        Path::new("example.rs"),
+        "Example",
+        &item.attrs,
+        &mut Vec::new(),
+        &mut offenders,
+    );
+    let expected = "example.rs: Example: `skip_serializing_if`";
+    assert_eq!(offenders, [expected]);
+}
+
+#[test]
+fn module_codec_requires_both_directions() {
+    let file = syn::parse_file(
+        "fn serialize() { is_human_readable(); } fn deserialize() { deserialize_any(); }",
+    )
+    .unwrap();
+    assert!(module_codec(&file.items[..1]).is_none());
+    assert!(module_codec(&file.items[1..]).is_none());
+    let [write, read] = module_codec(&file.items).unwrap();
+    assert_eq!(write.sig.ident, "serialize");
+    assert_eq!(read.sig.ident, "deserialize");
+}
+
 impl Index {
     fn read(&mut self, krate: &str, known: &Rc<BTreeSet<String>>, path: &Path) {
         let file = syn::parse_file(&std::fs::read_to_string(path).unwrap())
@@ -225,6 +313,13 @@ impl Index {
                 }
                 syn::Item::Mod(module) if !tested(&module.attrs) => {
                     if let Some((_, items)) = &module.content {
+                        if let Some(pair) = module_codec(items) {
+                            let name = module.ident.to_string();
+                            let entries = self.impls.entry(name).or_default();
+                            for function in pair {
+                                entries.push((scope.clone(), tokens(function)));
+                            }
+                        }
                         self.items(scope, items);
                     }
                 }
@@ -801,7 +896,7 @@ fn fields(file: &Path, name: &str, derive: Derived, fields: &syn::Fields, types:
 enum Form {
     /// `skip`: neither written nor read.
     Skipped,
-    /// `with`: the path's form (a remote derive) on both sides.
+    /// `with`: a remote derive or a module providing both functions.
     With(syn::Path),
     /// Each side by the function its `serialize_with`/`deserialize_with`
     /// names, or by the derive where none does (a one-sided pair is refused).
