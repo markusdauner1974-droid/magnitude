@@ -91,7 +91,13 @@ jobs:
       - run: bun run packages/release/scripts/matrix.ts
 
   release-build:
-    if: ${{ !inputs.macos_cpu_artifact_run_id }}
+    # The six-host matrix and the package acceptance runs cost hours of runner time. A fork pull
+    # request is scoped to its own verification (windows-engine.yml, static, integrations); the
+    # matrix belongs to the upstream repository and can still be started on purpose from a fork
+    # through workflow_dispatch.
+    if: >-
+      ${{ !inputs.macos_cpu_artifact_run_id &&
+      (github.event_name == 'workflow_dispatch' || github.repository == 'magnitudedev/magnitude') }}
     permissions:
       contents: read
       id-token: write
