@@ -266,16 +266,43 @@ const readIdentity = (binary: string) =>
 const windowsRedistArch = (host: ReleaseHost): "arm64" | "x64" =>
   host.rustTarget.startsWith("aarch64-") ? "arm64" : "x64"
 
+const CRT_DIRECTORY = /^Microsoft\.VC(\d+)\.CRT$/i
+
+/**
+ * The C runtime folder inside the redistributable directory is versioned by the MSVC toolset:
+ * Visual Studio 2022 ships Microsoft.VC143.CRT, Visual Studio 2026 ships Microsoft.VC145.CRT.
+ * Read the shipped folder instead of pinning one version, so the same host also builds on a
+ * runner image whose toolset moved on.
+ */
+export const windowsCrtDirectory = (entries: readonly string[]): string | undefined => {
+  const candidates = entries.flatMap((entry) => {
+    const version = Number(CRT_DIRECTORY.exec(entry)?.[1])
+    return Number.isFinite(version) ? [{ entry, version }] : []
+  })
+  if (candidates.length === 0) return undefined
+  candidates.sort((left, right) => left.version - right.version)
+  return candidates[candidates.length - 1].entry
+}
+
 const windowsRuntime = (host: ReleaseHost, files: readonly string[]) => Effect.gen(function* () {
   const redistributable = process.env.VCToolsRedistDir
   if (!redistributable) {
     return yield* new InferenceBuildFailed({ message: "Windows builds require the Visual Studio compiler environment (VCToolsRedistDir)" })
   }
+  const fs = yield* FileSystem.FileSystem
   const arch = windowsRedistArch(host)
+  const archDirectory = resolve(redistributable, arch)
+  const entries = yield* fs.readDirectory(archDirectory).pipe(
+    Effect.mapError((cause) => new InferenceBuildFailed({ message: `Cannot read the MSVC redistributable directory ${archDirectory}: ${cause.message}` })),
+  )
+  const crt = windowsCrtDirectory(entries)
+  if (!crt) {
+    return yield* new InferenceBuildFailed({ message: `No MSVC C runtime redistributable found in ${archDirectory}` })
+  }
   // Seismic loads nvcuda.dll and vulkan-1.dll at runtime; neither may be an import.
   return yield* collectWindowsRuntime({
     files,
-    redistributable: resolve(redistributable, arch, "Microsoft.VC143.CRT"),
+    redistributable: resolve(archDirectory, crt),
   }).pipe(Effect.mapError((cause) => new InferenceBuildFailed({ message: `Windows runtime closure failed: ${cause.message}` })))
 })
 
