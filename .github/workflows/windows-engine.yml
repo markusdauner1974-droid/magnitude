@@ -36,7 +36,7 @@ jobs:
         shell: pwsh
         working-directory: inference
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ env.SOURCE_SHA }}
           fetch-depth: ${{ matrix.task == 'checks' && '0' || '1' }}
@@ -100,7 +100,7 @@ jobs:
           # All errors and new differences above have already thrown.
           exit 0
       - name: Restore compiler results and crate downloads
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry/cache
@@ -145,7 +145,7 @@ jobs:
           $identity = "Commit $env:SOURCE_SHA SHA256 $hash"
           Write-Host $identity
           $identity >> $env:GITHUB_STEP_SUMMARY
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: matrix.task == 'release'
         with:
           name: magnitude-engine-windows-x64-${{ env.SOURCE_SHA }}
